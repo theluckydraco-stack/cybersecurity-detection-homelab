@@ -84,7 +84,7 @@ Another consideration I had when designing this environment was determining what
 
 During external attack simulations, I will exclude logs from the attacker’s workstation from centralised monitoring. An organisation investigating an external attack would typically have to reconstruct the activity without access to the attacker’s machine.
 
-![The firewall, web server, employee workstation and Active Directory send logs through sanitisation before Wazuh receives them.](diagrams/security-architecture.png)
+![The firewall, web server, employee workstation and Active Directory send logs through sanitisation before Wazuh receives them.] ![alt text](diagrams/homelab-security-arch.drawio.png)
 
 I also considered the implications of collecting and storing logs from multiple systems. Depending on the services provided, these logs could contain personal information, authentication credentials, session identifiers and other sensitive data.
 
@@ -221,5 +221,355 @@ The first usable address in each subnet will serve as its default gateway, allow
 If this is your first time exploring networking and everything in this section made sense to you, you have my respect!
 
 But if you're still a little unsure, don't overthink it. Keep following along as things will become clearer as we configure these machines and see how they communicate with one another.
+
+[Back to contents](#contents)
+
+
+
+
+
+## 5. Configuring Ubuntu Server as a Firewall and Router Using nftables
+
+In Section 4, we segmented our lab into four networks. Now we need a way to route traffic between them and control what gets through. Our Ubuntu firewall will do both.
+
+To serve as the default gateway for each subnet, it needs four internal network interfaces and an additional external interface (WAN) for internet access.
+![alt text](diagrams/firewall-interfaces.png)
+
+### 5.1 Creating the Firewall Virtual Machine
+
+Download [Ubuntu Server 24.04 LTS for ARM64](https://ubuntu.com/download/server/arm). In UTM, select **Create a New Virtual Machine → Virtualize → Linux** and choose the ISO as your boot image.
+
+I named the VM `FW01` and gave it **2 CPU cores, 2 GB of RAM and 20 GB of storage**.
+
+![FW01 hardware settings in UTM](screenshots/firewall/fw01-setup.png)
+
+Before starting the VM, open **Edit → Network**. Keep the **Shared Network** adapter for internet access. Use **New → Network** to add four adapters. For each one, select **Host Only** and choose a different **Host Network** from Section 4.
+
+![Shared Network followed by USER-NET, SERVER-NET, MONITORING-NET and ATTACKER-NET in UTM](screenshots/firewall/fw01-adapters.png)
+
+Keep those MAC addresses handy. We'll use them to map each adapter to its corresponding Linux interface
+
+### 5.2 Installing Ubuntu Server
+
+Start the VM and select **Try or Install Ubuntu Server**. Choose your language and keyboard layout, then continue to **Network configuration**.
+
+Only the shared adapter obtained an IPv4 address via DHCP. Remember, we didn't set up DHCP on our internal networks. Leave those four interfaces as they are for now.
+
+![Only enp0s1 receives an IPv4 address during installation](screenshots/firewall/fw01-dhcp.png)
+
+On the VM's empty disk, I chose **Use an entire disk** with **LVM** enabled (gives more flexibility for storage allocation). Ubuntu initially gave the root filesystem 10 GB. To leave more room for Suricata and its logs, select **/ → Edit** and change the size to **17 GB**.
+
+![Root filesystem before and after increasing its allocation to 17 GB](screenshots/firewall/fw01-storage.png)
+
+Check the selected disk before confirming the format. I used `fw01` as the hostname and `watchman` as my username, skipped Ubuntu Pro and left OpenSSH and the optional snaps unchecked.
+
+![Ubuntu Server installation](screenshots/firewall/the-humble-wait.gif)
+
+*(the humble wait)*
+
+Once the installation is complete, select **Reboot Now**.
+
+![Installation complete](screenshots/firewall/fw01-installed.png)
+
+To prevent the virtual machine from booting into the installer again, navigate to **CD/DVD → Clear** in UTM to eject the installation image.
+
+![Clearing the installation image in UTM](screenshots/firewall/fw01-eject.webp)
+
+Log in using the credentials you created during installation.
+
+To verify that Ubuntu has recognised all five network interfaces, run:
+
+```bash
+ip -br addr
+```
+
+![Network interfaces](screenshots/firewall/fw01-interfaces.png)
+
+Take note of the IP address assigned to the first interface. We'll need it shortly.
+
+### 5.3 Configuring and Securing Remote Access Using SSH (Totally optional)
+
+So, allow me to take you on a little detour here.
+
+I wanted to be able to copy and paste commands from my MacBook to make administering the server easier, so I'll configure **Secure Shell (SSH)**, allowing me to access and manage the server directly from my MacBook's terminal.
+
+This little detour might also be worth it, as we'll get to implement a security control along the way.
+
+#### Installing OpenSSH Server
+
+On our firewall, install OpenSSH Server.
+
+```bash
+sudo apt update
+sudo apt install openssh-server
+```
+
+Verify that the SSH socket is active and listening for incoming connections.
+
+```bash
+sudo systemctl status ssh.socket
+```
+
+![OpenSSH listening on port 22](screenshots/firewall/fw01-socket.png)
+
+From your host machine's terminal, establish an SSH connection using your username and the IP address we noted earlier.
+
+```bash
+ssh <username>@<firewall-ip>
+```
+
+In my case:
+
+```bash
+ssh watchman@192.168.64.7
+```
+
+Enter your Ubuntu account password when prompted.
+
+#### SSH Hardening
+
+Now, what if someone knew my username, SSH port **and** password?
+
+Actually, they wouldn't even need to know my password to start guessing it, would they?
+
+That wouldn't be good, would it?
+
+This presents us with an opportunity to implement a security control known as **public-key authentication**.
+
+I started by changing the default SSH port from `22` to `2027` to reduce unnecessary connection attempts targeting the default port.
+
+On our firewall, create a custom SSH configuration file.
+
+```bash
+sudo nano /etc/ssh/sshd_config.d/10-homelab.conf
+```
+
+Add the following and save.
+
+```text
+Port 2027
+```
+
+Using the virtual machine's console, validate and apply the configuration.
+
+```bash
+sudo sshd -t
+sudo systemctl daemon-reload
+sudo systemctl restart ssh.socket ssh.service
+```
+
+Changing the port alone doesn't prevent unauthorised access. That's where public-key authentication comes in.
+
+#### Implementing Public-Key Authentication
+
+Generate an Ed25519 key pair on your MacBook using the following command.
+
+```bash
+ssh-keygen -t ed25519 -f ~/.ssh/homelab_ed25519
+```
+
+You'll be prompted to create a passphrase to protect your private key.
+
+Verify that both keys have been generated.
+
+```bash
+ls -l ~/.ssh/homelab*
+```
+
+![SSH key pair generated on my MacBook](screenshots/firewall/fw01-keys.png)
+
+- **Private key** — remains on your host machine and should never be shared.
+- **Public key** — transferred to the firewall and used to verify your identity.
+
+Transfer your public key to the firewall, replacing the placeholders with your own details.
+
+```bash
+ssh-copy-id -i ~/.ssh/homelab_ed25519.pub -p 2027 <username>@<firewall-ip>
+```
+
+This adds the public key to the user's `authorized_keys` file.
+
+Notice the difference in file size before and after transferring the key.
+
+![Authorised keys before and after transferring the public key](screenshots/firewall/fw01-authorized.png)
+
+Now, whenever I attempt to establish an SSH connection, my MacBook uses its private key to generate a digital signature, which our firewall verifies using the corresponding public key.
+
+Test the connection using your private key.
+
+```bash
+ssh -i ~/.ssh/homelab_ed25519 -p 2027 <username>@<firewall-ip>
+```
+
+The passphrase requested here unlocks your private key locally. Your Ubuntu account password is no longer required for this connection.
+
+#### Disabling Password-Based Authentication
+
+Having successfully tested public-key authentication, we can now disable password-based SSH authentication.
+
+**Keep your existing SSH session open until you've verified the changes.**
+
+Reopen the configuration file.
+
+```bash
+sudo nano /etc/ssh/sshd_config.d/10-homelab.conf
+```
+
+Update its contents to match the following.
+
+```text
+Port 2027
+PubkeyAuthentication yes
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+AuthenticationMethods publickey
+```
+
+This ensures that even someone who knows our username, SSH port and account password cannot authenticate without an authorised key.
+
+Validate the configuration before applying the changes.
+
+```bash
+sudo sshd -t && sudo systemctl reload ssh.service
+```
+
+#### Validating Key-Based Authentication
+
+To verify that the control worked as intended, I attempted to establish an SSH connection without using public-key authentication.
+
+```bash
+ssh -o PubkeyAuthentication=no -p 2027 <username>@<firewall-ip>
+```
+
+I then attempted another connection using the authorised private key.
+
+```bash
+ssh -i ~/.ssh/homelab_ed25519 -p 2027 <username>@<firewall-ip>
+```
+
+![Rejected SSH connection and successful public-key authentication](screenshots/firewall/fw01-tests.png)
+
+As expected, the connection without an authorised key was rejected.
+
+So, to the forever unknown percentage of you who made it through this “unnecessarily long explanation” (or so a part of me thinks) of how I implemented a security control, all because I wanted to make copying and pasting easier for myself…
+
+I owe you one. Forever
+
+Let's proceed to the more functional part of this section.
+
+### 5.4 Configuring Network Interfaces Using Netplan
+
+We'll be using Netplan, Ubuntu's network configuration utility, to assign static IPv4 addresses to the four interfaces.
+
+```bash
+ip -br link
+```
+
+![Linux interface names and MAC addresses for the five UTM adapters](screenshots/firewall/fw01-link.webp)
+
+Create a file for the four internal networks.
+
+```bash
+sudo nano /etc/netplan/60-homelab.yaml
+```
+
+Use your own interface names if they differ. Indent with spaces.
+
+```yaml
+network:
+  version: 2
+  ethernets:
+    enp0s2:  # USER-NET
+      dhcp4: false
+      addresses: [192.168.10.1/24]
+    enp0s3:  # SERVER-NET
+      dhcp4: false
+      addresses: [192.168.11.1/29]
+    enp0s4:  # MONITORING-NET
+      dhcp4: false
+      addresses: [192.168.12.1/29]
+    enp0s5:  # ATTACKER-NET
+      dhcp4: false
+      addresses: [192.168.13.1/29]
+```
+
+Save the file, restrict access to its owner (sudo chmod 600...) and check the merged configuration. Make sure the shared adapter still has `dhcp4: true`.
+
+```bash
+sudo chmod 600 /etc/netplan/60-homelab.yaml
+sudo netplan generate
+sudo netplan get
+```
+
+![Netplan combines the existing DHCP settings with our four static addresses](screenshots/firewall/fw01-merged.webp)
+
+I was connected over SSH, so I used `try` to give myself time to test a second SSH connection before accepting the changes. (otherwise, use `apply` directly)
+![alt text](image-2.png)
+
+```bash
+sudo netplan try
+```
+
+If the new connection works, press **Enter** in the original session before the timer expires. Then verify interface addresses and the routing table 
+```bash
+ip -br addr
+ip route
+```
+
+![All five interfaces are up. Linux has added four connected routes and retained the default route via 192.168.64.1](screenshots/firewall/fw01-routes.webp)
+
+### 5.5 Enabling IP Forwarding (Routing Between Networks)
+
+Although our firewall already had routes to all four internal networks, IPv4 forwarding is disabled by default.
+
+Essentially, it knew where to send packets but wasn't configured to forward them between networks.
+
+You can verify this using the following command.
+
+```bash
+sysctl net.ipv4.ip_forward
+```
+
+![IP forwarding disabled](screenshots/firewall/fw01-forward-off.webp)
+
+To enable IP forwarding and ensure the configuration persists across reboots, create the following configuration file.
+
+```bash
+sudo nano /etc/sysctl.d/99-homelab.conf
+```
+
+Add the following and save.
+
+```ini
+net.ipv4.ip_forward = 1
+```
+
+![IP forwarding configuration](screenshots/firewall/fw01-forward-file.webp)
+
+Apply the configuration and verify that IP forwarding has been enabled.
+
+```bash
+sudo sysctl -p /etc/sysctl.d/99-homelab.conf
+sysctl net.ipv4.ip_forward
+```
+
+I also used `ip route get` to verify which outgoing interface (egress interface) our firewall would select to reach a device on each of our networks, including an external destination. (the machines we're trying to reach don't exist yet but the command checks how Linux would route traffic to a destination without actually sending any packets.)
+
+```bash
+ip route get 192.168.10.10
+ip route get 192.168.11.2
+ip route get 192.168.12.2
+ip route get 192.168.13.2
+ip route get 8.8.8.8
+```
+
+![IP forwarding enabled and routing decisions verified](screenshots/firewall/fw01-forward-test.webp)
+
+As expected, each internal destination resolved to its corresponding network interface, while traffic destined for 8.8.8.8 would use the default route via 192.168.64.1 on enp0s1.
+
+![alt text](diagrams/firewall-routing.png)
+
+With IPv4 forwarding enabled and the routing decisions verified, we'll now configure our baseline firewall policy using **nftables** 
+
 
 [Back to contents](#contents)

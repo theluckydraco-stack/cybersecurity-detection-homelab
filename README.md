@@ -573,3 +573,201 @@ With IPv4 forwarding enabled and the routing decisions verified, we'll now confi
 
 
 [Back to contents](#contents)
+
+### 5.6 Configuring the Baseline Firewall Policy
+
+**nftables** is a Linux packet filtering framework. Like Netplan, we'll configure it through a configuration file.
+
+#### Understanding the Default Configuration
+
+```bash
+sudo cat /etc/nftables.conf
+```
+![Default nftables configuration](screenshots/firewall/fw01-nftables-default.webp)
+
+
+Notice the three chains within the `inet filter` table.
+
+| Chain | Traffic | Example |
+|---|---|---|
+| `input` | Destined **for** our firewall | SSH access to our firewall |
+| `output` | Originating **from** our firewall | Downloading Ubuntu updates |
+| `forward` | Passing **through** our firewall | A workstation accessing the internet |
+
+Take note of **for, from and through**, and you should get it.
+
+A typical `input` rule looks like this.
+
+```nft
+iifname "<interface>" ip saddr <source_ip> tcp dport <port> <action>
+```
+
+For example, allowing SSH access from my MacBook.
+
+```nft
+iifname "enp0s1" ip saddr 192.168.64.1 tcp dport 2027 accept
+```
+
+#### Implementing the Baseline Firewall Policy
+
+We'll deny incoming and forwarded traffic by default, adding exceptions as we introduce new machines and services.
+
+Back up and edit the configuration file.
+
+```bash
+sudo cp /etc/nftables.conf /etc/nftables.conf.backup
+sudo nano /etc/nftables.conf
+```
+
+
+Replace the existing configuration with the following, adjust to match your environment.
+
+```nft
+#!/usr/sbin/nft -f
+
+# Remove previously loaded rules
+flush ruleset
+
+# Network and management settings
+define WAN = "enp0s1"
+define MACBOOK = 192.168.64.1
+define SSH_PORT = 2027
+
+table inet filter {
+
+    # Traffic destined for our firewall
+    chain input {
+        type filter hook input priority filter;
+        policy drop;
+
+        # Allow applications on the firewall to communicate locally
+        iifname "lo" accept
+
+        # Our lab uses IPv4 only
+        meta nfproto ipv6 counter drop
+
+        # Discard packets with an invalid connection state
+        ct state invalid counter drop
+
+        # Allow responses to requests made by our firewall,
+        # such as downloading Ubuntu updates
+        ct state established,related counter accept
+
+        # Only allow SSH management from my MacBook
+        iifname $WAN ip saddr $MACBOOK tcp dport $SSH_PORT counter accept
+
+        # Allow the firewall to obtain and renew its WAN IP address
+        iifname $WAN udp sport 67 udp dport 68 counter accept
+
+        # Record denied traffic for future investigation
+        # Limit logging to avoid flooding our logs
+        limit rate 5/second log prefix "FW-INPUT-DROP: "
+        counter drop
+    }
+
+    # Traffic passing through our firewall
+    chain forward {
+        type filter hook forward priority filter;
+        policy drop;
+
+        # Block communication between networks and internet
+        # access until we explicitly permit them
+
+        limit rate 5/second log prefix "FW-FORWARD-DROP: "
+        counter drop
+    }
+
+    # Traffic originating from our firewall
+    chain output {
+        type filter hook output priority filter;
+        policy accept;
+
+        # Allow local communication
+        oifname "lo" accept
+
+        # Prevent outbound IPv6 traffic
+        meta nfproto ipv6 counter drop
+
+        # Allow outbound IPv4 connections for updates,
+        # DNS resolution and other system services
+    }
+}
+```
+
+
+#### Applying the Firewall Policy
+
+From your VM's console, validate and apply the configuration.
+
+```bash
+sudo nft -c -f /etc/nftables.conf
+```
+
+If no errors are returned, apply the configuration.
+
+```bash
+sudo nft -f /etc/nftables.conf
+```
+
+![Validating and applying firewall rules](screenshots/firewall/fw01-nftables-apply.webp)
+
+Verify the active rules.
+
+```bash
+sudo nft list ruleset
+```
+
+![Active firewall rules](screenshots/firewall/fw01-nftables-ruleset.webp)
+
+#### Testing the Firewall Policy
+
+To verify that I hadn't locked myself out, I established a new SSH connection from my Mac.
+
+```bash
+ssh -i ~/.ssh/homelab_ed25519 -p 2027 <username>@<firewall-ip>
+```
+
+![Successful SSH connection](screenshots/firewall/fw01-nftables-ssh.webp)
+
+I also tested outbound connectivity and returning traffic by requesting package updates.
+
+```bash
+sudo apt update
+```
+
+![Successful outbound connectivity](screenshots/firewall/fw01-nftables-outbound.webp)
+
+#### Verifying Persistence
+
+Enable nftables at boot and restart the firewall.
+
+```bash
+sudo systemctl enable --now nftables
+sudo systemctl status nftables
+sudo reboot
+```
+
+![nftables enabled at boot](screenshots/firewall/fw01-nftables-enabled.webp)
+
+Reconnect via SSH and verify the configuration.
+
+```bash
+uptime
+sudo nft list ruleset
+sysctl net.ipv4.ip_forward
+sudo systemctl status nftables --no-pager
+```
+
+![Firewall rules after reboot](screenshots/firewall/fw01-rules-persistence.webp)
+
+![IPv4 forwarding after reboot](screenshots/firewall/fw01-forwarding-persistence.webp)
+
+![nftables service after reboot](screenshots/firewall/fw01-service-persistence.webp)
+
+Our firewall rules and IPv4 forwarding settings persisted across the reboot.
+
+We'll revisit our firewall rules as we introduce other machines and services.
+
+Next, let's deploy our attacker workstation.
+
+[Back to contents](#contents)

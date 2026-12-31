@@ -1,6 +1,6 @@
 <mxfile host="Electron">
   <diagram name="Security architecture" id="security">
-    <mxGraphModel dx="1581" dy="997" grid="0" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1500" pageHeight="780" background="#ffffff" math="0" shadow="0">
+    <mxGraphModel dx="1519" dy="959" grid="0" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1500" pageHeight="780" background="#ffffff" math="0" shadow="0">
       <root>
         <mxCell id="0" />
         <mxCell id="1" parent="0" />
@@ -67,7 +67,7 @@
         <mxCell id="WS01" parent="zone0" style="text;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;fontFamily=Helvetica;fontSize=18;fontColor=#BD402A;fontStyle=1;spacing=0;" value="WS01" vertex="1">
           <mxGeometry height="26" width="275" y="142" as="geometry" />
         </mxCell>
-        <mxCell id="WS01r" parent="zone0" style="text;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;fontFamily=Helvetica;fontSize=18;fontColor=#17364E;fontStyle=1;spacing=0;" value="Simulated attacker" vertex="1">
+        <mxCell id="WS01r" parent="zone0" style="text;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;fontFamily=Helvetica;fontSize=18;fontColor=#17364E;fontStyle=1;spacing=0;" value="Attacker workstation" vertex="1">
           <mxGeometry height="28" width="275" y="169" as="geometry" />
         </mxCell>
         <mxCell id="zone0e" edge="1" parent="1" source="fw" style="edgeStyle=none;rounded=0;strokeColor=#BD402A;strokeWidth=3;exitX=0.1;exitY=1;entryX=0.5;entryY=0;exitPerimeter=0;entryPerimeter=0;endArrow=none;" target="zone0">

@@ -1,14 +1,10 @@
-# Building a Cybersecurity Homelab for Detection & Monitoring on Apple Silicon
+# Building a Security Operations Homelab on Apple Silicon.
 
 One of the challenges I’ve encountered while learning cybersecurity is having an environment where I can consistently put the concepts I learn into practice.
 
-While several learning platforms provide structured lessons and practical exercises, I believe there’s something particularly valuable about getting your hands dirty in an environment entirely within your control. You get to make architectural decisions, configure systems, make mistakes, understand why things went wrong and learn from resolving them.
+While several learning platforms provide structured lessons and practical exercises, I believe there’s something particularly valuable about getting your hands dirty in an environment entirely within your control. You get to make mistakes, understand why things went wrong and learn from resolving them. And apparently, you learn more from making mistakes.
 
-With this in mind, I decided to build a cybersecurity homelab where I could progressively develop my understanding of networking, system administration, security architecture, detection engineering and monitoring.
-
-Although this project operates on a relatively small scale, the objective is to develop an understanding of concepts and practices applicable to larger enterprise environments.
-
-This project draws inspiration from [Day Cyberwox’s Cybersecurity Homelab](https://blog.cyberwoxacademy.com/post/building-a-cybersecurity-homelab), adapted to the architecture and resources of my Apple Silicon MacBook.
+With that in mind, I decided to build a homelab, and on Apple Silicon at that, because I guess it adds a little more headache to it.
 
 ## What is a homelab?
 
@@ -29,8 +25,13 @@ A homelab is a personal computing environment where you can deploy, configure, e
    - [Creating the Virtual Networks](#41-creating-the-virtual-networks)
    - [IP Addressing and Subnetting](#42-ip-addressing-and-subnetting)
    - [Network Interface Allocation](#43-network-interface-allocation)
-5. Configuring Ubuntu Server as a Firewall and Router Using nftables
-6. Configuring Ubuntu Desktop as the Simulated Attack Workstation
+5. [Configuring Ubuntu Server as a Firewall and Router Using nftables](#5-configuring-ubuntu-server-as-a-firewall-and-router-using-nftables)
+   - [Creating the Firewall Virtual Machine](#51-creating-the-firewall-virtual-machine)
+   - [Installing Ubuntu Server](#52-installing-ubuntu-server)
+   - [Configuring and Securing Remote Access Using SSH](#53-configuring-and-securing-remote-access-using-ssh-totally-optional)
+   - [Configuring Network Interfaces Using Netplan](#54-configuring-network-interfaces-using-netplan)
+   - [Enabling IP Forwarding](#55-enabling-ip-forwarding-routing-between-networks)
+   - [Configuring the Baseline Firewall Policy](#56-configuring-the-baseline-firewall-policy)6. Configuring Ubuntu Desktop as the Simulated Attack Workstation
 7. Deploying an Apache Web Server
 8. Configuring Suricata for Network Intrusion Detection
 9. Configuring Samba Active Directory as a Domain Controller
@@ -42,32 +43,27 @@ A homelab is a personal computing environment where you can deploy, configure, e
 
 ## 1. Homelab Architecture and Network Topology
 
-Before building the homelab, I wanted to establish what the environment would represent and what I intended to achieve with it.
+Before starting, I wanted to establish what the environment would represent and what I want to achieve with it.
 
-For this project, I decided to simulate a small organisation that hosts a web application, manages employee identities and workstations, and maintains a dedicated security monitoring infrastructure.
-
-I also wanted to understand what happens when these systems are subjected to suspicious activity and how an organisation could identify, investigate and respond to such events using the evidence available within its infrastructure.
-
-To achieve this, I designed the following architecture.
+I'm simulating a small organisation that hosts a web application, manages employee identities and workstations, and monitors its own security. I'll then run simulated attacks against it to see what they look like in the logs, and how the organisation could investigate and respond.
 
 ### 1.1 Network Topology
 
 ![The firewall connects four separate networks. WS01 simulates the attacker, WS02 represents an employee, WEB01 and DC01 share the server network, and SIEM01 handles monitoring.](diagrams/network-topology.png)
 
-### 1.2 Network Segmentation
+The attack workstation has its own network, so its traffic has to cross the firewall, where I can allow, block or log it.
 
-I separated the infrastructure into four networks according to their responsibilities.
+
 
 | Network | Purpose |
 |---|---|
-| ATTACKER-NET | Houses the simulated external attacker. |
+| ATTACKER-NET | Houses the attacker. |
 | USER-NET | Houses the organisation’s employee workstation. |
 | SERVER-NET | Hosts the organisation’s web and identity services. |
 | MONITORING-NET | Houses the centralised security monitoring infrastructure. |
 
-I deliberately placed the simulated attacker on a separate network so that traffic destined for internal systems has to cross the firewall. This gives me a point at which to observe, filter and investigate that traffic.
 
-### 1.3 Infrastructure Components
+### Infrastructure Components
 
 | Host | Role | Technology | Responsibility |
 |---|---|---|---|
@@ -78,27 +74,22 @@ I deliberately placed the simulated attacker on a separate network so that traff
 | DC01 | Domain controller | Ubuntu Server and Samba Active Directory | Manage employee and computer accounts, authenticate users and provide DNS. |
 | SIEM01 | Security monitoring | Wazuh all-in-one | Collect and analyse events from managed systems and raise alerts. |
 
-### 1.4 Security Architecture
+### 1.2 Security Architecture
 
-Another consideration I had when designing this environment was determining what information would realistically be available to the organisation during a security investigation.
-
-During external attack simulations, I will exclude logs from the attacker’s workstation from centralised monitoring. An organisation investigating an external attack would typically have to reconstruct the activity without access to the attacker’s machine.
 
 ![The firewall, web server, employee workstation and Active Directory send logs through sanitisation before Wazuh receives them.] ![alt text](diagrams/homelab-security-arch.drawio.png)
 
-I also considered the implications of collecting and storing logs from multiple systems. Depending on the services provided, these logs could contain personal information, authentication credentials, session identifiers and other sensitive data.
+I considered the implications of collecting and storing logs from multiple systems. Depending on the services provided, these logs could contain personal information, authentication credentials, session identifiers and other sensitive data.
 
 Many organisations operate under data protection frameworks that govern how personal information is collected, used and stored. For instance, the [UK GDPR’s data minimisation principle](https://ico.org.uk/for-organisations/uk-gdpr-guidance-and-resources/data-protection-principles/a-guide-to-the-data-protection-principles/data-minimisation/) requires organisations to limit the personal data they process to what is necessary for the intended purpose.
 
-With this in mind, I decided to incorporate **log sanitisation** into the security architecture. This was particularly appealing to me because I was already developing a Python tool for log sanitisation. The lab gives me an opportunity to improve it and test it within a working infrastructure.
+For this reason, I'll use a Python tool I'm developing to remove or mask sensitive details before the logs reach Wazuh, while keeping the evidence needed for an investigation. It's known as log sanitisation.
 
-The diagram shows the intended flow once the tool is in place. I’ll first deploy Wazuh as the Security Information and Event Management (SIEM) system and examine the logs generated by synthetic activity. I’ll then adapt my tool to remove or mask unnecessary sensitive information before logs reach Wazuh, while preserving the evidence needed for monitoring and investigation.
+
 
 [Back to contents](#contents)
 
 ## 2. Host Machine Specifications and Resource Allocation
-
-I'll be using a MacBook Pro with an Apple M4 Pro chip as the host machine for this homelab. The specifications are detailed below.
 
 | Component | Specification |
 |---|---|
@@ -110,25 +101,19 @@ I'll be using a MacBook Pro with an Apple M4 Pro chip as the host machine for th
 | Available Storage | Approximately 200 GB |
 | Operating System | macOS |
 
-One consideration when designing this homelab was software compatibility with Apple Silicon. This influenced the architecture of the lab and my choice of operating systems and security tools, with preference given to those that support ARM64.
 
-Considering the hardware resources available, I plan to allocate resources to each of the virtual machines as shown below.
 
-![Proposed resource allocation](diagrams/resource-allocation.png)
+![Resource allocation](diagrams/resource-allocation.png)
 
-These allocations may be adjusted as the project progresses, depending on the performance and resource requirements of each virtual machine.
+I may adjust these as the project progresses.
+
 
 [Back to contents](#contents)
 
 ## 3. Configuring UTM as the Hypervisor
+We'll need six machines to build this homelab. Through virtualisation, we can run all of them on a single physical machine.
 
-Looking at the infrastructure components introduced earlier, we'll need six separate machines to build this homelab.
-
-Traditionally, deploying these systems independently could have required six physical machines, each with its own hardware, power and maintenance requirements.
-
-However, through **virtualisation**, we can run multiple independent virtual machines on a single physical machine.
-
-I particularly like an analogy used by TryHackMe to explain this concept.
+I particularly like TryHackMe's analogy for this.
 
 Imagine a ten-storey building occupied by a single person who only uses one floor. The remaining floors are largely underutilised, yet the entire building still requires maintenance.
 
@@ -139,11 +124,11 @@ In our case:
 - **The building** represents the physical host (MacBook Pro).
 - **The apartments** represent the virtual machines.
 - **The shared infrastructure** represents the available computing resources.
-- **The building manager** represents the hypervisor, responsible for managing resource allocation and maintaining isolation between virtual machines.
+- **The building manager**, which, apparently, is the main reason I'm explaining this as much as I am, represents the hypervisor, responsible for managing resource allocation and maintaining isolation between virtual machines.
 
 ![Updated virtualisation diagram](diagrams/virtualisation.png)
 
-I'll be using **UTM** as my hypervisor, although other alternatives include VMware Fusion and Oracle VirtualBox. Having tried all three, I prefer UTM.
+I'll be using **UTM** as my hypervisor.
 
 ### 3.1 Installing UTM
 
@@ -152,7 +137,7 @@ I'll be using **UTM** as my hypervisor, although other alternatives include VMwa
 3. Drag UTM into the Applications folder.
 4. Launch UTM.
 
-### 3.2 How UTM Works
+### How UTM Works
 
 ![UTM running Windows, macOS and Linux on a Mac](screenshots/utm/utm-video.gif)
 
@@ -164,7 +149,8 @@ This section introduces a few networking concepts that might be unfamiliar to re
 
 ### 4.1 Creating the Virtual Networks
 
-Imagine connecting all the machines in our infrastructure to the same network. A compromised web server could potentially communicate directly with the organisation's monitoring systems without passing through the firewall.
+Imagine connecting all our machines to the same network. A compromised web server could communicate directly with our Wazuh server without passing through the firewall.
+
 
 ![On a flat network, traffic from WEB01 to Wazuh bypasses FW01.](diagrams/flat-network.png)
 
@@ -180,7 +166,8 @@ In UTM, navigate to **Settings → Network → Host Networks** and click **Add**
 
 Every device on an IP network requires an IP address to communicate with other devices.
 
-Traditionally, IPv4 networks were categorised into classes based on their size. The three commonly referenced classes have the following private address ranges.
+Traditionally, IPv4 networks were grouped into classes based on their size. These are the private address ranges in the three common classes.
+
 
 | Historical class | Private address range |
 |---|---|
@@ -188,13 +175,11 @@ Traditionally, IPv4 networks were categorised into classes based on their size. 
 | Class B | 172.16.0.0/12 |
 | Class C | 192.168.0.0/16 |
 
-Considering the relatively small number of hosts in this homelab, I decided to use the `192.168.0.0/16` private address range.
 
-Through a process known as **subnetting**, I divided this larger address block into smaller networks, allocating addresses according to the requirements of each network.
+Our lab only has six machines, so I chose `192.168.0.0/16` and divided it into four smaller networks. This is known as **subnetting**.
 
-I also deliberately differentiated each network by its third octet. For instance, an IP address beginning with `192.168.10` belongs to the user network, while one beginning with `192.168.11` falls within the address block reserved for servers.
+The third number identifies the network, which makes firewall rules and logs easier to read. For instance, `192.168.10.x` is on the user network, while `192.168.11.x` is a server.
 
-This makes identifying networks easier when reviewing firewall rules and security logs, while keeping all four subnets within the larger `192.168.0.0/16` address block.
 
 #### Subnet Allocation Table
 
@@ -205,16 +190,18 @@ This makes identifying networks easier when reviewing firewall rules and securit
 | MONITORING-NET | 192.168.12.0/29 | 255.255.255.248 | 6 | 192.168.12.1 |
 | ATTACKER-NET | 192.168.13.0/29 | 255.255.255.248 | 6 | 192.168.13.1 |
 
-The `/24` and `/29` prefixes determine the size of each subnet. I allocated a larger subnet to the user network to accommodate potential growth in the number of employees.
+The /24 and /29 prefixes set the size of each subnet. USER-NET is larger to leave room for more employees.
+
 
 ### 4.3 Network Interface Allocation
 
 I'll use two methods of assigning IP addresses.
 
-- **Static:** I'll manually assign fixed IP addresses to the infrastructure components and simulated attacker.
-- **Dynamic:** FW01 will automatically assign IP addresses to employee workstations using DHCP.
+- **Static:** I'll manually assign fixed IP addresses to our firewall, servers and attack workstation.
+- **Dynamic:** Our firewall will assign the employee workstation's IP address using DHCP.
 
-The first usable address in each subnet will serve as its default gateway, allowing devices to communicate with other networks through FW01.
+The first usable address in each subnet is its default gateway, which belongs to our firewall. Machines send traffic for other networks there.
+
 
 ![Updated network topology](diagrams/network-topology-ipv4.png)
 
@@ -247,17 +234,17 @@ Before starting the VM, open **Edit → Network**. Keep the **Shared Network** a
 
 ![Shared Network followed by USER-NET, SERVER-NET, MONITORING-NET and ATTACKER-NET in UTM](screenshots/firewall/fw01-adapters.png)
 
-Keep those MAC addresses handy. We'll use them to map each adapter to its corresponding Linux interface
 
 ### 5.2 Installing Ubuntu Server
 
 Start the VM and select **Try or Install Ubuntu Server**. Choose your language and keyboard layout, then continue to **Network configuration**.
 
-Only the shared adapter obtained an IPv4 address via DHCP. Remember, we didn't set up DHCP on our internal networks. Leave those four interfaces as they are for now.
+Only the shared adapter gets an IPv4 address, because our internal networks have no DHCP. Leave those four interfaces as they are for now.
+
 
 ![Only enp0s1 receives an IPv4 address during installation](screenshots/firewall/fw01-dhcp.png)
 
-On the VM's empty disk, I chose **Use an entire disk** with **LVM** enabled (gives more flexibility for storage allocation). Ubuntu initially gave the root filesystem 10 GB. To leave more room for Suricata and its logs, select **/ → Edit** and change the size to **17 GB**.
+On the VM's empty disk, I chose **Use an entire disk** with **LVM** enabled (it makes asier to resize storage later). Ubuntu initially gave the root filesystem 10 GB but to leave more room for Suricata and its logs, select **/ → Edit** and change the size to **17 GB**.
 
 ![Root filesystem before and after increasing its allocation to 17 GB](screenshots/firewall/fw01-storage.png)
 
@@ -291,9 +278,9 @@ Take note of the IP address assigned to the first interface. We'll need it short
 
 So, allow me to take you on a little detour here.
 
-I wanted to be able to copy and paste commands from my MacBook to make administering the server easier, so I'll configure **Secure Shell (SSH)**, allowing me to access and manage the server directly from my MacBook's terminal.
+I wanted to be able to copy and paste commands from my Mac, so I'll configure **Secure Shell (SSH)**, allowing me to access and manage the server directly from my Mac's terminal.
 
-This little detour might also be worth it, as we'll get to implement a security control along the way.
+It might also be worth it, as we'll get to implement a security control along the way.
 
 #### Installing OpenSSH Server
 
@@ -334,7 +321,7 @@ Actually, they wouldn't even need to know my password to start guessing it, woul
 
 That wouldn't be good, would it?
 
-This presents us with an opportunity to implement a security control known as **public-key authentication**.
+This presents us with an opportunity to implement a security control known as **public-key authentication**. With it, the firewall will only accept connections from someone who has my private key.
 
 I started by changing the default SSH port from `22` to `2027` to reduce unnecessary connection attempts targeting the default port.
 
@@ -358,7 +345,8 @@ sudo systemctl daemon-reload
 sudo systemctl restart ssh.socket ssh.service
 ```
 
-Changing the port alone doesn't prevent unauthorised access. That's where public-key authentication comes in.
+Changing the port alone doesn't prevent unauthorised access, so next we'll set up the keys.
+
 
 #### Implementing Public-Key Authentication
 
@@ -389,7 +377,8 @@ ssh-copy-id -i ~/.ssh/homelab_ed25519.pub -p 2027 <username>@<firewall-ip>
 
 This adds the public key to the user's `authorized_keys` file.
 
-Notice the difference in file size before and after transferring the key.
+The file grows from 0 to 95 bytes once it contains the key.
+
 
 ![Authorised keys before and after transferring the public key](screenshots/firewall/fw01-authorized.png)
 
@@ -404,8 +393,6 @@ ssh -i ~/.ssh/homelab_ed25519 -p 2027 <username>@<firewall-ip>
 The passphrase requested here unlocks your private key locally. Your Ubuntu account password is no longer required for this connection.
 
 #### Disabling Password-Based Authentication
-
-Having successfully tested public-key authentication, we can now disable password-based SSH authentication.
 
 **Keep your existing SSH session open until you've verified the changes.**
 
@@ -435,13 +422,15 @@ sudo sshd -t && sudo systemctl reload ssh.service
 
 #### Validating Key-Based Authentication
 
-To verify that the control worked as intended, I attempted to establish an SSH connection without using public-key authentication.
+I tried to connect without my key.
+
 
 ```bash
 ssh -o PubkeyAuthentication=no -p 2027 <username>@<firewall-ip>
 ```
 
-I then attempted another connection using the authorised private key.
+Then I tried with it.
+
 
 ```bash
 ssh -i ~/.ssh/homelab_ed25519 -p 2027 <username>@<firewall-ip>
@@ -449,17 +438,17 @@ ssh -i ~/.ssh/homelab_ed25519 -p 2027 <username>@<firewall-ip>
 
 ![Rejected SSH connection and successful public-key authentication](screenshots/firewall/fw01-tests.png)
 
-As expected, the connection without an authorised key was rejected.
+The connection without my key was rejected.
+
 
 So, to the forever unknown percentage of you who made it through this “unnecessarily long explanation” (or so a part of me thinks) of how I implemented a security control, all because I wanted to make copying and pasting easier for myself…
 
 I owe you one. Forever
 
-Let's proceed to the more functional part of this section.
-
 ### 5.4 Configuring Network Interfaces Using Netplan
 
-We'll be using Netplan, Ubuntu's network configuration utility, to assign static IPv4 addresses to the four interfaces.
+We'll use Netplan, Ubuntu's network configuration tool, to assign static IPv4 addresses to the four internal interfaces. First, match each interface to its UTM adapter by MAC address.
+
 
 ```bash
 ip -br link
@@ -503,14 +492,16 @@ sudo netplan get
 
 ![Netplan combines the existing DHCP settings with our four static addresses](screenshots/firewall/fw01-merged.webp)
 
-I was connected over SSH, so I used `try` to give myself time to test a second SSH connection before accepting the changes. (otherwise, use `apply` directly)
+I was connected over SSH, so I used `try`, which reverses the changes unless I accept them in time. If you're using the VM's console, use `apply` instead.
+
 ![alt text](image-2.png)
 
 ```bash
 sudo netplan try
 ```
 
-If the new connection works, press **Enter** in the original session before the timer expires. Then verify interface addresses and the routing table 
+Open a second SSH connection. If it works, press **Enter** in the original session before the timer expires. Then check the addresses and routes.
+
 ```bash
 ip -br addr
 ip route
@@ -524,7 +515,6 @@ Although our firewall already had routes to all four internal networks, IPv4 for
 
 Essentially, it knew where to send packets but wasn't configured to forward them between networks.
 
-You can verify this using the following command.
 
 ```bash
 sysctl net.ipv4.ip_forward
@@ -532,7 +522,7 @@ sysctl net.ipv4.ip_forward
 
 ![IP forwarding disabled](screenshots/firewall/fw01-forward-off.webp)
 
-To enable IP forwarding and ensure the configuration persists across reboots, create the following configuration file.
+To enable it permanently, create the following file.
 
 ```bash
 sudo nano /etc/sysctl.d/99-homelab.conf
@@ -546,7 +536,8 @@ net.ipv4.ip_forward = 1
 
 ![IP forwarding configuration](screenshots/firewall/fw01-forward-file.webp)
 
-Apply the configuration and verify that IP forwarding has been enabled.
+Apply and check it.
+
 
 ```bash
 sudo sysctl -p /etc/sysctl.d/99-homelab.conf
@@ -565,18 +556,19 @@ ip route get 8.8.8.8
 
 ![IP forwarding enabled and routing decisions verified](screenshots/firewall/fw01-forward-test.webp)
 
-As expected, each internal destination resolved to its corresponding network interface, while traffic destined for 8.8.8.8 would use the default route via 192.168.64.1 on enp0s1.
+Each internal address uses its own network's interface, while `8.8.8.8` uses the default route through enp0s1.
+
 
 ![alt text](diagrams/firewall-routing.png)
 
-With IPv4 forwarding enabled and the routing decisions verified, we'll now configure our baseline firewall policy using **nftables** 
+Next, we'll  configure our baseline firewall policy using **nftables** 
 
 
 [Back to contents](#contents)
 
 ### 5.6 Configuring the Baseline Firewall Policy
 
-**nftables** is a Linux packet filtering framework. Like Netplan, we'll configure it through a configuration file.
+**nftables** Linux's built-in firewall. Like Netplan, we'll configure it through a configuration file.
 
 #### Understanding the Default Configuration
 
@@ -586,7 +578,8 @@ sudo cat /etc/nftables.conf
 ![Default nftables configuration](screenshots/firewall/fw01-nftables-default.webp)
 
 
-Notice the three chains within the `inet filter` table.
+The `inet filter` table has three chains, which are lists of rules.
+
 
 | Chain | Traffic | Example |
 |---|---|---|
@@ -610,7 +603,8 @@ iifname "enp0s1" ip saddr 192.168.64.1 tcp dport 2027 accept
 
 #### Implementing the Baseline Firewall Policy
 
-We'll deny incoming and forwarded traffic by default, adding exceptions as we introduce new machines and services.
+We'll drop incoming and forwarded traffic by default, then add rules as we introduce new machines.
+
 
 Back up and edit the configuration file.
 
@@ -721,7 +715,7 @@ sudo nft list ruleset
 
 #### Testing the Firewall Policy
 
-To verify that I hadn't locked myself out, I established a new SSH connection from my Mac.
+To check that I hadn't locked myself out, I opened a new SSH connection from my MacBook.
 
 ```bash
 ssh -i ~/.ssh/homelab_ed25519 -p 2027 <username>@<firewall-ip>
@@ -729,7 +723,8 @@ ssh -i ~/.ssh/homelab_ed25519 -p 2027 <username>@<firewall-ip>
 
 ![Successful SSH connection](screenshots/firewall/fw01-nftables-ssh.webp)
 
-I also tested outbound connectivity and returning traffic by requesting package updates.
+I also checked that our firewall could still reach the internet and receive replies.
+
 
 ```bash
 sudo apt update
@@ -764,10 +759,263 @@ sudo systemctl status nftables --no-pager
 
 ![nftables service after reboot](screenshots/firewall/fw01-service-persistence.webp)
 
-Our firewall rules and IPv4 forwarding settings persisted across the reboot.
+The rules and IPv4 forwarding were still in place after the reboot.
 
-We'll revisit our firewall rules as we introduce other machines and services.
+Next, let's set up our attack workstation.
 
-Next, let's deploy our attacker workstation.
+[Back to contents](#contents)
+
+## 6. Configuring Ubuntu Desktop as the Attack Workstation
+
+We've set the firewall to drop any traffic we haven't allowed, but we haven't tested that from another machine yet.
+
+In this section, we'll connect our attack workstation to ATTACKER-NET, ping our firewall and add our first rule for another machine.
+
+### 6.1 Preparing the Virtual Machine
+
+I already had an Ubuntu Desktop 26.04 VM, so I reused it. If you're starting from scratch, here's a quick walkthrough.
+
+1. Download the [Ubuntu Desktop ARM64 image](https://cdimage.ubuntu.com/releases/26.04.1/release/) (`ubuntu-26.04.1-desktop-arm64.iso`).
+2. In UTM, select **Create a New Virtual Machine → Virtualize → Linux** and choose the ISO as your boot image.
+3. Allocate your resources. Mine has **[X] CPU cores, [X] GB of RAM and [X] GB of storage**.
+4. Follow the installer, then eject the ISO using **CD/DVD → Clear**, as we did with our firewall.
+
+Your workstation will lose internet access when we move it to ATTACKER-NET so before that happens, install nmap (port scanning) and Hydra (password guessing), then change the hostname to what you want to (`ws01` in my case).
+
+```bash
+sudo apt update
+sudo apt install -y nmap hydra
+sudo hostnamectl set-hostname ws01
+sudo sed -i "s/$HOSTNAME/ws01/g" /etc/hosts
+```
+
+*(I changed my hostname after taking some of these screenshots, so they still show `luckydraco`.)*
+
+### 6.2 Connecting to ATTACKER-NET
+
+Shut down the VM. In UTM, open **Edit → Network**, change the network mode to **Host Only** and select **ATTACKER-NET**.
+
+![WS01's only adapter connected to ATTACKER-NET](screenshots/attack-workstation/ws01-adapter.webp)
+
+Keep this as the only adapter. A second one on Shared Network would let your workstation reach the internet without passing through our firewall.
+
+Start the VM. If the boot seems stuck here, don't panic.
+
+![Ubuntu waiting for a network connection during boot](screenshots/attack-workstation/ws01-boot-wait.webp)
+
+Ubuntu is asking for an IP address, but there's no DHCP on ATTACKER-NET, so it's waiting for an answer that will never come. Give it a minute or two and it will carry on without one.
+
+(Consider it a test of your patience.)
+
+### 6.3 Assigning a Static IP Address
+
+ATTACKER-NET has no DHCP, so we'll enter the address ourselves.
+
+1. Open **Settings → Network** and select the gear icon beside the wired connection.
+2. On the **IPv4** tab, change the method from **Automatic (DHCP)** to **Manual**.
+3. Enter the address `192.168.13.2`, netmask `255.255.255.248` and gateway `192.168.13.1`, then select **Apply**.
+4. Turn the wired connection off and on again.
+
+![Entering the static address in Ubuntu's network settings](screenshots/attack-workstation/ws01-network-configuration.webp)
+
+Check the address and the route.
+
+```bash
+ip -br addr
+ip route
+```
+
+![WS01's static address and its default route through our firewall](screenshots/attack-workstation/ws01-routes.webp)
+
+`enp0s1` has our static address, and the `default` line says that anything outside `192.168.13.0/29` goes to `192.168.13.1`, our firewall.
+
+*(If your address disappears later or doesn't survive a reboot, take the [detour in 6.7](#67-detour-when-the-static-ip-address-disappears). Mine did both.)*
+
+### 6.4 Testing the Baseline Policy
+
+Before adding any rules, I pinged our firewall from the workstation.
+
+```bash
+ping -c 4 192.168.13.1; ip neigh show 192.168.13.1
+```
+
+![The ping fails, but WS01 has learnt the firewall's MAC address](screenshots/attack-workstation/ws01-gateway-blocked.webp)
+
+All four pings failed. They would also fail if our firewall were switched off, so I used `ip neigh` to check that the two machines were connected.
+
+It shows the MAC address our workstation found for `192.168.13.1`. The address, `c2:d4:d4:d7:8c:73`, belongs to our firewall's ATTACKER-NET interface, so they were connected.
+
+Next, I searched our firewall's log for dropped packets.
+
+```bash
+sudo journalctl -k --since "5 minutes ago" | grep "FW-INPUT-DROP"
+```
+
+![Our firewall logging the dropped pings](screenshots/attack-workstation/fw01-ws01-icmp-drop.webp)
+
+| Field | Meaning |
+|---|---|
+| `IN=enp0s5` | Arrived on the ATTACKER-NET interface |
+| `OUT=` | Empty, so the packet was **for** our firewall |
+| `SRC=192.168.13.2` | Sent by our attack workstation |
+| `DST=192.168.13.1` | Sent to our firewall |
+| `PROTO=ICMP TYPE=8` | An echo request, better known as a ping |
+
+The pings reached our firewall, and the `input` chain dropped them because no rule allowed them.
+
+### 6.5 Allowing the Workstation to Ping Its Gateway
+
+We'll use the interface, source, destination and ICMP type from the log to write a rule that allows this ping. On our firewall, back up and edit the configuration.
+
+```bash
+sudo cp /etc/nftables.conf /etc/nftables.conf.pre-ws01
+sudo nano /etc/nftables.conf
+```
+
+Add these below the existing definitions.
+
+```nft
+define ATTACKER_IF = "enp0s5"
+define ATTACKER_GW = 192.168.13.1
+define WS01 = 192.168.13.2
+```
+
+Then add the rule to the `input` chain, above the logging rule. nftables reads rules from top to bottom, so it would never be reached below the final drop.
+
+```nft
+        # Allow the attack workstation to ping its gateway
+        iifname $ATTACKER_IF ip saddr $WS01 ip daddr $ATTACKER_GW icmp type echo-request counter accept
+```
+
+Here's what each part of the rule checks.
+
+| Part of the rule | Meaning |
+|---|---|
+| `iifname $ATTACKER_IF` | It arrived on `enp0s5` |
+| `ip saddr $WS01` | It came from `192.168.13.2` |
+| `ip daddr $ATTACKER_GW` | It's going to `192.168.13.1` |
+| `icmp type echo-request` | It's a ping |
+| `counter accept` | Count it and let it in |
+
+A packet is accepted only if it matches all four conditions. Check the file for errors before applying it.
+
+```bash
+sudo nft -c -f /etc/nftables.conf
+```
+
+![nftables rejecting my first attempt](screenshots/attack-workstation/fw01-ws01-rule-error.webp)
+
+My first attempt had two typos I had to correct then I applied the configuration and checked the active rules.
+
+```bash
+sudo nft -f /etc/nftables.conf
+sudo nft list ruleset
+```
+
+![The new rule in the input chain](screenshots/attack-workstation/fw01-ws01-ruleset.webp)
+
+Check that your rule shows `iifname "enp0s5"`. If it shows `"ATTACKER_IF"`, the `$` is missing.
+
+### 6.6 Validating the Rule
+
+From the workstation, I pinged our firewall again, then two SERVER-NET addresses that should still be blocked.
+
+```bash
+ping -c 4 192.168.13.1
+ping -c 4 192.168.11.1
+ping -c 4 192.168.11.2
+```
+
+![Only the gateway replies](screenshots/attack-workstation/ws01-ping-results.webp)
+
+Only `192.168.13.1` replied. Our firewall's log shows which chain dropped the other two.
+
+![The input and forward chains dropping different pings](screenshots/attack-workstation/fw01-ws01-drop-chains.webp)
+
+| Destination | What it is | Dropped by |
+|---|---|---|
+| `192.168.11.1` | Our firewall's own SERVER-NET address | `input`, because the traffic was **for** our firewall |
+| `192.168.11.2` | The address reserved for our domain controller | `forward`, because the traffic was going **through** it |
+
+We haven't built our domain controller yet, so the ping to `192.168.11.2` would have failed without a firewall. The `FW-FORWARD-DROP` entries confirm that our firewall dropped it.
+
+I also checked how many packets the new rule had accepted.
+
+```bash
+sudo nft list chain inet filter input
+```
+
+![The new rule's counter showing one packet](screenshots/attack-workstation/fw01-ws01-counter.webp)
+
+It counted one packet, although our workstation sent four pings and got four replies.
+
+This is because of **connection tracking**, where our firewall remembers traffic it has already allowed. The first ping was new, so it matched our new rule. After our firewall replied, the other three counted as part of the same connection and were accepted by the `established,related` rule higher up.
+
+Our attack workstation can now ping `192.168.13.1`, while its pings to `192.168.11.1` and `192.168.11.2` are still dropped. We'll decide what it can reach on our web server when we deploy it.
+
+### 6.7 Detour: When the Static IP Address Disappears
+
+You can skip this if your address survives a reboot. Mine didn't.
+
+The address worked at first. A few minutes later, ping returned `Network is unreachable`.
+
+![The routes are present at first, then ping reports that the network is unreachable](screenshots/attack-workstation/ws01-address-lost.webp)
+
+This means our workstation had no route to `192.168.13.1`, so it didn't send the ping. Its IP address and routes had disappeared. I turned the wired connection back on, but after a reboot I had to enter the settings again.
+
+To find out why, I checked the files in `/etc/netplan/`, which Ubuntu reads at every boot to configure its network.
+
+```bash
+sudo grep -r . /etc/netplan/
+```
+
+![Two Netplan files configuring the same interface](screenshots/attack-workstation/ws01-netplan-conflict.webp)
+
+There were two files for the same interface, `enp0s1`.
+
+| File | Created by | What it says |
+|---|---|---|
+| `00-installer-config.yaml` | The Ubuntu installer | `dhcp4: true` |
+| `90-NM-<id>.yaml` | The settings screen | Use `192.168.13.2/29` and gateway `192.168.13.1` |
+
+Netplan combines both files. The second one added my address but never said `dhcp4: false`, so the first one still applied. Our workstation had a static address and kept asking for another one from a DHCP server that doesn't exist.
+
+The fix is to have one file that sets the address and turns DHCP off. Move the existing ones into a backup folder and create our own.
+
+```bash
+sudo mkdir -p /root/netplan-backup
+sudo sh -c 'mv /etc/netplan/*.yaml /root/netplan-backup/'
+sudo nano /etc/netplan/60-homelab.yaml
+```
+
+```yaml
+network:
+  version: 2
+  renderer: NetworkManager
+  ethernets:
+    enp0s1:  # ATTACKER-NET
+      dhcp4: false
+      dhcp6: false
+      addresses: [192.168.13.2/29]
+      routes:
+        - to: default
+          via: 192.168.13.1  # Our firewall
+```
+
+`renderer: NetworkManager` tells Netplan which service should apply these settings. NetworkManager is the one Ubuntu Desktop uses.
+
+Restrict the file to its owner, check it for errors and reboot.
+
+```bash
+sudo chmod 600 /etc/netplan/60-homelab.yaml
+sudo netplan generate
+sudo reboot
+```
+
+This time, there was no wait at boot and the address was still there.
+
+![The static address and default route after a reboot, with nmap and Hydra installed](screenshots/attack-workstation/ws01-persistence.webp)
+
+Next, let's deploy our web server.
 
 [Back to contents](#contents)

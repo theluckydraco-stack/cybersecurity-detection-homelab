@@ -12,15 +12,12 @@ A homelab is a personal computing environment where you can deploy, configure, e
 
 ## Contents
 
-1. [Homelab Architecture and Network Topology](#1-homelab-architecture-and-network-topology)
+1. [Architecture and Network Topology](#1-architecture-and-network-topology)
    - [Network Topology](#11-network-topology)
-   - [Network Segmentation](#12-network-segmentation)
-   - [Infrastructure Components](#13-infrastructure-components)
-   - [Security Architecture](#14-security-architecture)
+   - [Security Architecture](#12-security-architecture)
 2. [Host Machine Specifications and Resource Allocation](#2-host-machine-specifications-and-resource-allocation)
 3. [Configuring UTM as the Hypervisor](#3-configuring-utm-as-the-hypervisor)
    - [Installing UTM](#31-installing-utm)
-   - [How UTM Works](#32-how-utm-works)
 4. [Creating and Segmenting Virtual Networks](#4-creating-and-segmenting-virtual-networks)
    - [Creating the Virtual Networks](#41-creating-the-virtual-networks)
    - [IP Addressing and Subnetting](#42-ip-addressing-and-subnetting)
@@ -31,7 +28,15 @@ A homelab is a personal computing environment where you can deploy, configure, e
    - [Configuring and Securing Remote Access Using SSH](#53-configuring-and-securing-remote-access-using-ssh-totally-optional)
    - [Configuring Network Interfaces Using Netplan](#54-configuring-network-interfaces-using-netplan)
    - [Enabling IP Forwarding](#55-enabling-ip-forwarding-routing-between-networks)
-   - [Configuring the Baseline Firewall Policy](#56-configuring-the-baseline-firewall-policy)6. Configuring Ubuntu Desktop as the Simulated Attack Workstation
+   - [Configuring the Baseline Firewall Policy](#56-configuring-the-baseline-firewall-policy)
+6. [Configuring Ubuntu Desktop as the Attack Workstation](#6-configuring-ubuntu-desktop-as-the-attack-workstation)
+   - [Preparing the Virtual Machine](#61-preparing-the-virtual-machine)
+   - [Connecting to ATTACKER-NET](#62-connecting-to-attacker-net)
+   - [Assigning a Static IP Address](#63-assigning-a-static-ip-address)
+   - [Testing the Baseline Policy](#64-testing-the-baseline-policy)
+   - [Allowing the Workstation to Ping Its Gateway](#65-allowing-the-workstation-to-ping-its-gateway)
+   - [Validating the Rule](#66-validating-the-rule)
+   - [Detour: When the Static IP Address Disappears](#67-detour-when-the-static-ip-address-disappears)
 7. Deploying an Apache Web Server
 8. Configuring Suricata for Network Intrusion Detection
 9. Configuring Samba Active Directory as a Domain Controller
@@ -40,6 +45,7 @@ A homelab is a personal computing environment where you can deploy, configure, e
 12. Implementing Log Sanitisation Using Python
 13. Simulating Security Events and Validating Detections
 14. Lessons Learnt and Future Improvements
+
 
 ## 1. Homelab Architecture and Network Topology
 
